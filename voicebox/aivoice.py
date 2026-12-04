@@ -332,6 +332,24 @@ class AiVoice:
         if self.monitor is not None and self.monitor.on:
             self.set_monitor(not on)
 
+    def set_tap(self, on):
+        """Recorder tap: ask a live worker for a copy of the converted voice
+        over the FX bridge while it keeps feeding the cable itself, so a
+        recording holds the AI voice even with "AI voice FX" off. A worker
+        started mid-recording gets --tap at launch instead."""
+        if self.feed is None:
+            return
+        if not self.state.ai_fx:
+            self.feed.clear()              # start/end on a clean buffer
+        proc = self.proc
+        if proc is None or getattr(proc, "stdin", None) is None:
+            return
+        try:
+            proc.stdin.write(f"TAP {1 if on else 0}\n")
+            proc.stdin.flush()
+        except Exception:
+            pass
+
     def toggle(self):
         with self._lock:
             if self.proc is not None:
@@ -368,6 +386,8 @@ class AiVoice:
             cmd += ["--fx-port", str(self.feed.port)]
             if self.state.ai_fx:
                 cmd += ["--fx"]            # FX routing already on at launch
+            if self.state.record_q is not None:
+                cmd += ["--tap"]           # a recording is already running
         if (self.monitor is not None and self.monitor.on
                 and not self.state.ai_fx):
             cmd += ["--monitor"]           # self-listen already on at launch

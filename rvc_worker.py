@@ -24,6 +24,9 @@ instead of writing to the output device, converted blocks are streamed to
 VoiceBox over a localhost socket (--fx-port, handshake = 4-byte LE sample
 rate, then raw float32 mono), so the AI voice runs through VoiceBox's own
 effect chain (pitch, echo, reverb, ...) before reaching the cable.
+"TAP 1" / "TAP 0" on stdin (or --tap at launch) copies the converted voice
+to that same socket while it KEEPS playing on the output device - VoiceBox's
+recorder uses it to get the AI voice into a recording without re-routing it.
 --selftest converts a few synthetic blocks and reports timing instead of
 opening audio devices.
 """
@@ -54,6 +57,9 @@ def parse_args():
     ap.add_argument("--fx", action="store_true",
                     help="start with FX routing on (audio to --fx-port "
                          "instead of the output device)")
+    ap.add_argument("--tap", action="store_true",
+                    help="start with the recorder tap on (a copy of the "
+                         "audio to --fx-port, output device unchanged)")
     ap.add_argument("--selftest", action="store_true")
     return ap.parse_args()
 
@@ -176,7 +182,10 @@ if __name__ == "__main__":
     # runs them through pitch/echo/reverb and owns the cable); the output
     # device gets silence so the voice isn't heard doubled. A sender thread
     # keeps socket I/O out of the audio callback.
-    fx = {"on": args.fx, "sock": None}
+    # "tap" = VoiceBox is recording: it gets a COPY over the same bridge
+    # while the output device keeps playing (ignored while FX is on - the
+    # voice already flows through VoiceBox then).
+    fx = {"on": args.fx, "tap": args.tap, "sock": None}
     fx_q = _queue.Queue(maxsize=8)
 
     def _fx_sender(sock):
@@ -229,6 +238,13 @@ if __name__ == "__main__":
                     if fx["on"] and fx["sock"] is None:
                         _fx_connect()        # bridge died earlier: reconnect
                     print(f"STATUS fx {'on' if fx['on'] else 'off'}", flush=True)
+                    continue
+                if line.startswith("TAP"):
+                    fx["tap"] = line.split()[-1] in ("1", "on")
+                    if fx["tap"] and fx["sock"] is None:
+                        _fx_connect()
+                    print(f"STATUS tap {'on' if fx['tap'] else 'off'}",
+                          flush=True)
                     continue
                 if line.startswith("PITCH"):
                     # live transpose: RVC reads f0_up_key on every inference
@@ -334,6 +350,11 @@ if __name__ == "__main__":
                     pass                     # bridge lagging: drop, never block
             else:
                 outdata[:] = np.tile(out, (2, 1)).T
+                if fx["tap"] and fx["sock"] is not None:
+                    try:                     # recorder copy, cable unchanged
+                        fx_q.put_nowait(out.copy())
+                    except _queue.Full:
+                        pass
             if mon["stream"] is not None:    # mirror to the self-listen stream
                 try:
                     mon_q.put_nowait(out.copy())

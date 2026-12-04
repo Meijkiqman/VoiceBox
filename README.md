@@ -61,12 +61,16 @@ Or by hand: `pip install -r requirements.txt`, then `python voicebox.py`.
   while you play (`rvc/dataset_self/`; never while the mic is muted) and
   retrains your own RVC model from them on demand (experimental; see
   `design/VOICE_TRAINING.md`).
-- **Global hotkeys** - clips, stop, presets, scenes, mute and AI voice
-  work while a game has focus (Ctrl+Alt+..., remappable in
+- **Voiceline recorder** - the RECORDER card (or the REC chip, or
+  Ctrl+Alt+R from inside a game) records exactly what goes out: your voice
+  with effects - or the AI voice while it is on - plus soundboard clips and
+  TTS, as a 48 kHz mono wav. "Record folder" picks where takes are saved
+  (default `recordings/`). Clips are only in the take while TO MIC is on.
+- **Global hotkeys** - clips, stop, presets, scenes, mute, AI voice and
+  record work while a game has focus (Ctrl+Alt+..., remappable in
   `controls.json`).
-- **The rest** - mic mute + push-to-talk, noise gate, output recording to
-  `recordings/`, audible state cues, HEAR self-listen, mic meter, gamepad
-  navigation, resizable window.
+- **The rest** - mic mute + push-to-talk, noise gate, audible state cues,
+  HEAR self-listen, mic meter, gamepad navigation, resizable window.
 
 ## AI voice package
 

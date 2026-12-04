@@ -29,6 +29,7 @@
     "stop_clips":  "ctrl+alt+0",
     "next_preset": "ctrl+alt+p",
     "mute":        "ctrl+alt+m",
+    "record":      "ctrl+alt+r",
     "ptt":         ""
   }
 }

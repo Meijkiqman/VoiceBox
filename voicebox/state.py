@@ -51,6 +51,7 @@ PERSIST_FIELDS = {
     "trans_target":  str,      # translator: TRANS_TARGETS code (None = en)
     "trans_model":   str,      # faster-whisper size (None = config default)
     "listen_device": str,      # incoming-speech capture device (None = auto)
+    "record_dir":    str,      # where recordings are saved (None = recordings/)
 }
 # per-target translator TTS voice (None = auto-pick): one field per
 # TRANS_TARGETS entry, derived so a new language can't be forgotten here
@@ -205,6 +206,7 @@ class State:
                                       # VAD reads and resets it every tick
         self.monitor_q = None         # set to a Queue while self-listen is on
         self.record_q = None          # set to a Queue while recording
+        self.record_dir = None        # output folder (None = RECORDINGS_DIR)
         self.cards_collapsed = set()  # dashboard cards folded to their header
 
     def report(self, msg):

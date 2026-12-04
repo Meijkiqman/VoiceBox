@@ -60,9 +60,9 @@ def main():
     listener = Listener(state, translator, player=player)
     if state.listen_on:                # persisted toggle: resume listening
         listener.start()
+    recorder = Recorder(state, ai=ai)
     hotkeys = GlobalHotkeys(state, board, ai=ai, scenes=scenes,
-                            translator=translator)
-    recorder = Recorder(state)
+                            translator=translator, recorder=recorder)
     threading.Thread(target=settings_autosave, args=(state, stop_flag),
                      daemon=True).start()
     try:

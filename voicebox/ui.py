@@ -279,6 +279,10 @@ class Menu:
                 self._rec_label,
                 select=recorder.toggle,
                 adjust=lambda d: recorder.toggle()))
+            self.items.append(MenuItem(
+                "Record folder",
+                recorder.folder_label,
+                select=recorder.choose_folder))
         if monitor is not None:
             self.items.append(MenuItem(
                 "HEAR self-listen",
@@ -728,6 +732,13 @@ def run_ui(state, stop_flag, dev_line, err_line="", monitor=None, board=None,
              dim=(lambda: ai.proc is None and ai.status == "off")
              if ai else None,
              show=ai is not None and ai.available),
+        card("recorder", "RECORDER",
+             _rows("Record output", "Record folder"),
+             dot=(lambda: recorder.on) if recorder else None,
+             # what a take holds right now: the AI voice or the plain mic
+             summary=(lambda: "AI VOICE + SOUNDS" if state.ai_mute
+                      else "MIC + SOUNDS") if recorder else None,
+             show=recorder is not None),
         card("myvoice", "MY VOICE",
              _rows("Voice harvest", "Dataset", "Retrain AI voice",
                    "Train new model"),

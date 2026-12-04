@@ -154,6 +154,7 @@ DEFAULT_CONTROLS = {
         "next_scene":  "ctrl+alt+s",
         "mute":        "ctrl+alt+m",
         "ai_voice":    "ctrl+alt+a",
+        "record":      "ctrl+alt+r",   # start / stop recording the output
         "translate":   "ctrl+alt+t",   # tap: start listening, tap again: speak
                                        # the translation into the mic
         # push-to-talk: a single key name; while held the mic is live, on

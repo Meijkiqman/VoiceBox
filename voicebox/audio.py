@@ -9,7 +9,7 @@ import numpy as np
 import sounddevice as sd
 import soundfile as sf
 
-from .config import (BLOCKSIZE, CHANNELS, INPUT_DEVICE_MATCH,
+from .config import (BASE_DIR, BLOCKSIZE, CHANNELS, INPUT_DEVICE_MATCH,
                      OUTPUT_DEVICE_MATCH, RECORDINGS_DIR, SAMPLERATE)
 from .log import get_logger
 from .util import cycle_index, ellipsize
@@ -120,6 +120,7 @@ def make_callback(state):
                     still.append([samples, cur + frames, fx, kind])
             state.tts_voices = still
 
+        rec_voice = None       # AI voice for the recording only (the tap)
         # x = the chain input; None = the voice path stays fully silent
         if ai_mute:
             # the RVC worker owns the voice. With "AI voice FX" on, its
@@ -131,6 +132,10 @@ def make_callback(state):
                 x = feed.read(frames) * voice_gain   # worker gates its own mic
             else:
                 x = None
+                if feed is not None and state.record_q is not None:
+                    # recording: the worker taps us a copy of the voice it
+                    # is feeding the cable itself - it goes to the FILE only
+                    rec_voice = feed.read(frames)
         elif mic_muted:
             # muted: the voice drops out but fx-tagged TTS still rides the
             # chain, so saved phrases remain usable as a stand-in voice
@@ -221,7 +226,9 @@ def make_callback(state):
                 except queue.Full:
                     pass                       # listener lagging: drop, never block
             if rq is not None:
-                try:
+                if rec_voice is not None:      # own array: the monitor
+                    mirror = np.clip(mirror + rec_voice, -1.0, 1.0)  # reads
+                try:                           # the shared one
                     rq.put_nowait(mirror)
                 except queue.Full:
                     pass                       # writer lagging: drop, never block
@@ -618,14 +625,18 @@ class Recorder:
     """Records the processed mix to recordings/voicebox-*.wav. The audio
     callback mirrors its output into a queue (state.record_q, same pattern
     as self-listen) and a writer thread drains it to disk, so the callback
-    never touches I/O. While the AI voice is live the worker owns the cable,
-    so a recording captures only VoiceBox's own mix (soundboard + TTS) -
-    unless "AI voice FX" is on, which routes the converted voice through
-    VoiceBox's chain, so it is captured too."""
+    never touches I/O. While the AI voice is live the worker owns the cable;
+    the recorder then asks it for a copy of the converted voice (ai.set_tap)
+    and the callback mixes that into the file, so a take holds the AI voice
+    plus the soundboard and TTS whether or not "AI voice FX" is on.
+    The output folder is state.record_dir (persisted; choose_folder() opens
+    a picker) and falls back to `folder`."""
 
-    def __init__(self, state, folder=RECORDINGS_DIR):
+    def __init__(self, state, folder=RECORDINGS_DIR, ai=None):
         self.state = state
-        self.folder = Path(folder)
+        self.folder = Path(folder)     # default when state.record_dir unset
+        self.ai = ai                   # AiVoice: tapped while recording
+        self._picking = False          # a folder dialog is open
         self.path = None               # current/last file
         self.started_at = 0.0
         self.error = ""
@@ -643,9 +654,10 @@ class Recorder:
         if self.on:
             return
         name = time.strftime("voicebox-%Y%m%d-%H%M%S") + ".wav"
+        folder = self.out_dir()
         try:
-            self.folder.mkdir(exist_ok=True)
-            f = sf.SoundFile(str(self.folder / name), mode="w",
+            folder.mkdir(parents=True, exist_ok=True)
+            f = sf.SoundFile(str(folder / name), mode="w",
                              samplerate=SAMPLERATE, channels=1,
                              subtype="PCM_16")
         except Exception as e:
@@ -653,7 +665,7 @@ class Recorder:
             self.error = str(e)
             self._report(f"record: {e}")
             return
-        self.path = self.folder / name
+        self.path = folder / name
         self.error = ""
         self.started_at = time.time()
         q = queue.Queue(maxsize=64)    # ~0.7 s of headroom for slow disks
@@ -664,7 +676,60 @@ class Recorder:
         self._thread = threading.Thread(target=self._writer,
                                         args=(f, q, self._stop), daemon=True)
         self._thread.start()
+        if self.ai is not None:
+            self.ai.set_tap(True)      # before the queue: clears the bridge
         self.state.record_q = q
+
+    def toggle(self):
+        self.stop() if self.on else self.start()
+
+    def out_dir(self):
+        d = getattr(self.state, "record_dir", None)
+        return Path(d) if d else self.folder
+
+    def folder_label(self, width=22):
+        """The output folder, tail-truncated for a menu row."""
+        s = str(self.out_dir())
+        return s if len(s) <= width else "..." + s[-(width - 3):]
+
+    def set_folder(self, path):
+        if not path:
+            return
+        with self.state.lock:
+            self.state.record_dir = str(Path(path))
+        self._report(f"recordings -> {self.out_dir()}")
+
+    def _ask_folder(self):
+        """Native folder dialog (blocks; runs on choose_folder's thread)."""
+        import tkinter as tk
+        from tkinter import filedialog
+        root = tk.Tk()
+        root.withdraw()
+        root.attributes("-topmost", True)
+        try:
+            start = self.out_dir()
+            return filedialog.askdirectory(
+                parent=root, title="VoiceBox - save recordings to",
+                initialdir=str(start if start.is_dir() else BASE_DIR))
+        finally:
+            root.destroy()
+
+    def choose_folder(self):
+        """Open the folder picker off the UI thread; applies to the NEXT
+        recording (a running take keeps its file)."""
+        if self._picking:
+            return
+        self._picking = True
+
+        def run():
+            try:
+                self.set_folder(self._ask_folder())
+            except Exception as e:
+                _log.warning("folder dialog failed: %s", e)
+                self._report(f"record folder: {e}")
+            finally:
+                self._picking = False
+        threading.Thread(target=run, daemon=True).start()
 
     def _writer(self, f, q, stop):
         try:
@@ -683,6 +748,8 @@ class Recorder:
         if not self.on:
             return
         self.state.record_q = None     # callback stops feeding first
+        if self.ai is not None:
+            self.ai.set_tap(False)
         self._stop.set()
         # short join: the queue holds <1 s of audio and the writer is a
         # daemon - a hitching disk must not freeze the UI thread for long

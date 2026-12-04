@@ -40,8 +40,9 @@ class GlobalHotkeys:
     thread-safe already."""
 
     def __init__(self, state, board, cfg=None, ai=None, scenes=None,
-                 translator=None):
+                 translator=None, recorder=None):
         self.state = state
+        self.recorder = recorder       # Recorder, for the record binding
         self.board = board
         self.ai = ai                   # AiVoice, for the ai_voice binding
         self.scenes = scenes           # Scenes, for the next_scene binding
@@ -95,6 +96,10 @@ class GlobalHotkeys:
         if self.cfg.get("next_scene") and self.scenes is not None:
             out.append((str(self.cfg["next_scene"]),
                         self._defer(self.scenes.cycle)))
+        if self.cfg.get("record") and self.recorder is not None:
+            # deferred: opening the wav can hitch on a slow disk
+            out.append((str(self.cfg["record"]),
+                        self._defer(self.recorder.toggle)))
         if self.cfg.get("translate") and self.translator is not None:
             out.append((str(self.cfg["translate"]), self.translator.toggle))
         return out
