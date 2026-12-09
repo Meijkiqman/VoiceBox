@@ -269,6 +269,8 @@ if __name__ == "__main__":
             # normal exit also lets the Manager child shut down with us.
             quit_ev.set()
 
+    out_gate = {"gain": 0.0, "hang": 0}      # see the end of process()
+
     def process(indata):
         """One stereo block in (block_frame, 2) -> converted mono block out.
         Port of gui_v1.audio_callback (noise gate + infer + SOLA crossfade)."""
@@ -285,6 +287,7 @@ if __name__ == "__main__":
             n = min(len(mono), len(tts_buf[0]))
             mono[:n] += tts_buf[0][:n]
             tts_buf[0] = tts_buf[0][n:]
+        heard = bool(np.any(mono))           # anything left after the gate?
         input_wav[:] = np.append(input_wav[block_frame:], mono)
         inp = torch.from_numpy(input_wav).to(device)
         res1 = resampler(inp)
@@ -308,7 +311,23 @@ if __name__ == "__main__":
                                        -sola_search_frame + sola_offset] * fade_out
         else:
             sola_buffer[:] = infer_wav[-crossfade_frame:] * fade_out
-        return output_wav.cpu().numpy()
+        out = output_wav.cpu().numpy()
+        if args.threshold > -60:
+            # output gate: some models (trained on noisy clips) answer pure
+            # silence with a steady hiss. Silence in = silence out: stay
+            # open one block past the last sound for the tail, then fade.
+            out_gate["hang"] = 2 if heard else max(0, out_gate["hang"] - 1)
+            target = 1.0 if out_gate["hang"] else 0.0
+            if target != out_gate["gain"]:
+                out[:crossfade_frame] *= np.linspace(
+                    out_gate["gain"], target, crossfade_frame,
+                    dtype=np.float32)
+                if not target:
+                    out[crossfade_frame:] = 0
+                out_gate["gain"] = target
+            elif not target:
+                out[:] = 0
+        return out
 
     if args.selftest:
         x = (0.3 * np.sin(2 * np.pi * 150 * np.arange(block_frame) / sr)
